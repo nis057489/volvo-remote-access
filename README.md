@@ -50,11 +50,19 @@ The image is made for amd64, arm64 and arm/v7. If it cannot be downloaded, `dock
     docker buildx build --platform linux/arm64 -t ghcr.io/nis057489/volvo-remote-access:latest -o type=docker,dest=vra.tar server
     # copy vra.tar over, then on the router:  docker load -i vra.tar
 
+**On an OpenWrt or GL.iNet router** it is simpler without a Docker network: the server then listens on the router's address itself, the router's own firewall guards it, and Docker does not have to change the firewall (`option iptables '0'` in `/etc/config/dockerd`):
+
+    docker run -d --name volvo-remote-access --restart unless-stopped --network host --env-file /etc/volvo-remote-access.env \
+      -v volvo-remote-access:/data --read-only --cap-drop ALL --security-opt no-new-privileges ghcr.io/nis057489/volvo-remote-access:latest
+
+with `PASSWORD=...` and `LISTEN=192.168.1.1:8090` in that file.
+
 If WireGuard runs in a container of its own, its clients have to be able to reach `LISTEN_IP`. From a phone in the VPN, `http://192.168.1.1:8090/api/health` has to answer `{"ok":true}`.
 
 | Setting | |
 |---|---|
 | `PASSWORD` | for the phone app, at least 8 characters. A new one signs out all phones |
+| `LISTEN` | address and port inside the container, `:8090` if not set |
 | `KEEP_DAYS` | how long trips and values are kept, 365 if not set |
 | `MAP_TILES`, `MAP_CREDIT` | another map, as `https://.../{z}/{x}/{y}.png`, and whose it is |
 

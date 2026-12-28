@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -102,8 +103,12 @@ func broken(w http.ResponseWriter, err error) {
 func main() {
 	addr := env("LISTEN", ":8090")
 	if len(os.Args) > 1 && os.Args[1] == "health" { // for Docker: the image has no other program that could ask
+		host, port, _ := net.SplitHostPort(addr)
+		if host == "" || host == "0.0.0.0" || host == "::" {
+			host = "127.0.0.1"
+		}
 		c := http.Client{Timeout: 4 * time.Second}
-		r, err := c.Get("http://127.0.0.1" + addr[len(addr)-5:] + "/api/health")
+		r, err := c.Get("http://" + net.JoinHostPort(host, port) + "/api/health")
 		if err != nil || r.StatusCode != 200 {
 			os.Exit(1)
 		}
