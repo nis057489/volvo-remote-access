@@ -1,7 +1,8 @@
 // The phone's half: asks the server, and shows the car, its trips, and the settings.
 const $ = id => document.getElementById(id)
 const L = window.L
-const miles = /^en-(US|GB)$/.test(navigator.language)
+// as the car is set; until it has said so, as the phone's language has it
+const miles = () => car()?.miles ?? /^en-(US|GB)$/.test(navigator.language)
 let state = null, page = 'car', chosen = Number(localStorage.getItem('car')) || 0, skew = 0
 let map, tiles, marker, target, line, followed = '', placing = false, place = null
 
@@ -49,20 +50,32 @@ function span(s) {
   return s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : s < 86400 ? Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min' : Math.floor(s / 86400) + (s < 172800 ? ' day' : ' days')
 }
 const ago = t => now() - t < 60 ? 'just now' : span(now() - t) + ' ago'
-const far = m => miles ? (m / 1609.344).toFixed(1) + ' mi' : (m / 1000).toFixed(1) + ' km'
+const far = m => miles() ? (m / 1609.344).toFixed(1) + ' mi' : (m / 1000).toFixed(1) + ' km'
 const at = p => [p.lat / 1e6, p.lon / 1e6]
 const car = () => state && (state.cars.find(c => c.id === chosen) || state.cars[0])
 
 // ---- what the values are called
 
 const n1 = v => String(Math.round(v * 10) / 10)
+const kpa = v => Math.round(v) + ' kPa'
 const FIELDS = {
-  fuel: ['Fuel', v => n1(v) + ' l'], range: ['Range', v => far(v * 1000)], odometer: ['Odometer', v => Math.round(miles ? v / 1.609344 : v).toLocaleString() + (miles ? ' mi' : ' km')],
+  fuel: ['Fuel', v => n1(v) + ' l'], range: ['Range', v => Math.round(miles() ? v / 1.609344 : v) + (miles() ? ' mi' : ' km')], odometer: ['Odometer', v => Math.round(miles() ? v / 1.609344 : v).toLocaleString() + (miles() ? ' mi' : ' km')],
   outside: ['Outside', v => n1(v) + ' °C'], speed: ['Speed', v => n1(v) + ' km/h'], consumption: ['Consumption', v => n1(v) + ' l/100 km'],
-  door_fl: ['Front left door'], door_fr: ['Front right door'], door_rl: ['Rear left door'], door_rr: ['Rear right door'], tailgate: ['Tailgate'],
-  tyre_fl: ['Tyre, front left', n1], tyre_fr: ['Tyre, front right', n1], tyre_rl: ['Tyre, rear left', n1], tyre_rr: ['Tyre, rear right', n1],
+  door_fl: ['Driver’s door'], door_fr: ['Front passenger’s door'], door_rl: ['Rear door, driver’s side'], door_rr: ['Rear door, passenger’s side'], tailgate: ['Tailgate'],
+  window_fl: ['Driver’s window'], window_fr: ['Front passenger’s window'], window_rl: ['Rear window, driver’s side'], window_rr: ['Rear window, passenger’s side'], sunroof: ['Sunroof'],
+  tyre_fl: ['Tyre, front, driver’s side', kpa], tyre_fr: ['Tyre, front, passenger’s side', kpa], tyre_rl: ['Tyre, rear, driver’s side', kpa], tyre_rr: ['Tyre, rear, passenger’s side', kpa],
 }
-const opens = k => k.startsWith('door_') || k === 'tailgate'
+const opens = k => /^(door|window)_/.test(k) || k === 'tailgate' || k === 'sunroof'
+// four doors are one word, also when one of them is open
+function closed(keys, open) {
+  const out = []
+  for (const [kind, name] of [['door_', 'doors'], ['tailgate', 'tailgate'], ['window_', 'windows'], ['sunroof', 'sunroof']]) {
+    const own = keys.filter(k => k.startsWith(kind))
+    const others = open.filter(k => k.startsWith(kind)).length
+    out.push(...(own.length === 4 ? [name] : own.length > 1 && own.length + others === 4 ? ['the other ' + name] : own.map(k => FIELDS[k][0].toLowerCase())))
+  }
+  return out.join(', ')
+}
 
 // ---- signing in
 
@@ -132,7 +145,7 @@ function showCar() {
       el('p', {}, !c.pos ? 'No position yet' : c.moving ? 'Under way since ' + clock(c.since) : 'Parked since ' + when(c.since)),
       el('p', { class: 'soft' }, c.seen ? 'Last heard from ' + ago(c.seen) + (now() - c.seen > 180 ? '. What is shown is from then.' : '') : 'The car has not reported yet')),
     open.length > 0 && el('p', { class: 'error' }, 'Open, as last reported ' + ago(Math.max(...open.map(k => c.values[k].t))) + ': ' + open.map(k => FIELDS[k][0].toLowerCase()).join(', ')),
-    !open.length && shown.some(opens) && el('p', { class: 'good' }, 'Closed when last reported: ' + shown.filter(opens).map(k => FIELDS[k][0].toLowerCase()).join(', ')),
+    shown.some(k => opens(k) && !open.includes(k)) && el('p', { class: 'good' }, 'Closed when last reported: ' + closed(shown.filter(k => opens(k) && !open.includes(k)), open)),
     plain.length > 0 && el('dl', { class: 'values' }, plain.map(k => el('div', {}, el('dt', {}, FIELDS[k][0]), el('dd', {}, FIELDS[k][1](c.values[k].v))))),
     c.dest && el('div', { class: 'card' }, el('p', {}, 'Waiting for the car: ', el('b', {}, c.dest.name)), el('p', { class: 'soft' }, 'It appears on the car’s screen when the car is next online.'),
       el('button', { onclick: act(async () => { await api('DELETE', `cars/${c.id}/dest`); await refresh() }) }, 'Cancel it')),
@@ -244,15 +257,20 @@ async function showRuns(c) {
 
 // finding out which of the car's nameless values is which
 const TYPES = { u8: '1 byte', i8: '1 byte, with sign', u16: '2 bytes', i16: '2 bytes, with sign', u32: '4 bytes', i32: '4 bytes, with sign', f32: '4 bytes, decimal number' }
-const BLOCKS = { live: 'Live values', more: 'More values (the doors are probably here)', settings: 'Settings, fuel use, tyres' }
+const BLOCKS = { live: 'Live values', more: 'Doors, windows, sunroof, climate', settings: 'Settings, fuel use, tyres' }
 
 async function showValues(c) {
   let o = await api('GET', `cars/${c.id}/raw`)
   const seen = {}, picked = { block: '', at: 0, type: 'u8', scale: 1, plus: 0, key: 'fuel' }
+  const read = el('div', { class: 'card' }), showNow = () => {
+    const v = (state.cars.find(x => x.id === c.id) || c).values, keys = Object.keys(FIELDS).filter(k => v[k])
+    read.replaceChildren(...[keys.length ? el('table', {}, el('tbody', {}, keys.map(k => el('tr', {}, el('td', {}, FIELDS[k][0]), el('td', { class: opens(k) && v[k].v !== 0 && 'error' }, opens(k) ? v[k].v !== 0 ? 'Open' : 'Closed' : FIELDS[k][1](v[k].v)))))) : el('p', { class: 'soft' }, 'Nothing that can be read yet.'),
+      keys.length > 0 && el('p', { class: 'soft' }, 'As last reported ' + ago(Math.max(...keys.map(k => v[k].t))))].filter(Boolean))
+  }
   const known = el('div', { class: 'card' }), blocks = el('div'), detail = el('div', { class: 'card', hidden: true })
 
-  const save = async fields => { await api('POST', `cars/${c.id}/fields`, { fields }); o.fields = fields; showKnown(); await refresh() }
-  const showKnown = () => known.replaceChildren(el('h3', {}, 'Identified'), ...(o.fields.length ? o.fields.map(f => el('div', { class: 'row' }, el('span', {}, `${FIELDS[f.key][0]}: ${f.block} ${f.at}, ${TYPES[f.type]}`),
+  const save = async fields => { await api('POST', `cars/${c.id}/fields`, { fields }); o.fields = fields; showKnown(); await refresh(); showNow() }
+  const showKnown = () => known.replaceChildren(el('h3', {}, 'Identified by you'), ...(o.fields.length ? o.fields.map(f => el('div', { class: 'row' }, el('span', {}, `${FIELDS[f.key][0]}: ${f.block} ${f.at}, ${TYPES[f.type]}`),
     el('button', { 'aria-label': 'Forget ' + FIELDS[f.key][0], onclick: act(() => save(o.fields.filter(x => x !== f))) }, 'Forget'))) : [el('p', { class: 'soft' }, 'None yet.')]))
   const showBlocks = () => blocks.replaceChildren(...o.blocks.map(b => {
     const bytes = b.hex.match(/../g).map(x => parseInt(x, 16)), old = seen[b.name] || bytes.map(() => ({}))
@@ -278,13 +296,14 @@ async function showValues(c) {
       el('h3', {}, 'The last seven days'), table)
     await history()
   }
-  sub('Values from the car', el('p', { class: 'soft' }, 'The car gives these numbers without names. Change something in the parked car, such as a door, and see which number changes: it gets a green edge. Tap it to say what it is. Old reports are then read again as well.'), known, blocks, detail)
-  showKnown(); showBlocks()
+  sub('Values from the car', read, el('details', {}, el('summary', {}, 'Raw numbers, for finding out more'),
+    el('p', { class: 'soft' }, 'This is what the car sends. What is listed above is already read. To find something else, change it in the parked car and see which number changes: it gets a green edge. Tap it to say what it is; that goes before the server’s own reading. Old reports are then read again as well.'), known, blocks, detail))
+  showNow(); showKnown(); showBlocks()
   if (!o.blocks.length) blocks.replaceChildren(el('p', {}, 'The car has not sent any yet.'))
   const timer = setInterval(async () => {
     if (!blocks.isConnected) { clearInterval(timer); return }
     if (document.hidden) return
-    try { const f = o.fields; o = await api('GET', `cars/${c.id}/raw`); o.fields = f; if (o.blocks.length) showBlocks() } catch { /* the next look may work */ }
+    try { const f = o.fields; o = await api('GET', `cars/${c.id}/raw`); o.fields = f; showNow(); if (o.blocks.length) showBlocks() } catch { /* the next look may work */ }
   }, 5000)
 }
 

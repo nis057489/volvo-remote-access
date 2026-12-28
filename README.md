@@ -20,7 +20,8 @@ An open replacement for part of Volvo On Call, for cars with the Sensus head uni
 | Where the car is parked, and since when | yes |
 | Trips, with the way on a map | yes |
 | A destination from the phone to the car's navigation | yes, when the car is next online; somebody in the car has to tap Navigate |
-| Doors, fuel, range, tyres | once you have found out which of the car's nameless numbers is which, see [below](#the-values-of-the-car) |
+| Doors, tailgate, windows, sunroof, range | read from the unit's own values, worked out on one XC40 with a 3.2, see [below](#the-values-of-the-car) |
+| Tyre pressure | only if the car measures it |
 | Lock, unlock, heat, start the engine | **no**. The unit does not let an app do it |
 | Reach the car while it sleeps | **no**. The phone shows what was last known, and how old it is |
 
@@ -84,7 +85,7 @@ Still to be found out in a car: whether the app goes on in the background, and f
 
 ## The values of the car
 
-The unit gives apps two blocks of numbers about the car, without names, and some settings. The app sends them as they are. On the phone, *Settings, Values from the car* shows them: open a door and see which number changes, then tap it and say what it is. That needs no new version of the app, and reports from before are read again too.
+The unit gives apps two blocks of numbers about the car, without names, and some settings. The app sends them as they are, and the server reads the ones that are known (`known` in `server/values.go`). On the phone, *Settings, Values from the car* lists those. Under *Raw numbers* is everything the car sends: change something in the car and see which number changes, then tap it and say what it is. That needs no new version of the app, and reports from before are read again too.
 
 If the app ends while it asks for one of these blocks for the first time, it leaves that block out from then on.
 

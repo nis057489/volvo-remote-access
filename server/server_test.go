@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -321,5 +323,40 @@ func TestRunsAndTidying(t *testing.T) {
 	}
 	if code, _ := w.call("POST", "/api/car/report", `{"items":[]}`, "Authorization", token); code != 401 {
 		t.Error("a removed car still reports")
+	}
+}
+
+// the blocks are those of a real car, parked, before and after a door was opened
+func TestKnown(t *testing.T) {
+	hexed := func(x string) []byte { b, _ := hex.DecodeString(strings.ReplaceAll(x, " ", "")); return b }
+	live := hexed("02000000 0fffffff ff000000 00000000 00000000 00000000 00000000 1d000000 00000000 32000000")
+	v := known(map[string][]byte{"live": live, "more": hexed("0202020202 01010101 01 0600 00 00")})
+	if len(v) != 11 || v["range"] != 50 {
+		t.Fatal(v)
+	}
+	for k, x := range v {
+		if k != "range" && x != 0 {
+			t.Fatal(k, x)
+		}
+	}
+	v = known(map[string][]byte{"more": hexed("0201020202 01010301 00 0600 00 00")})
+	if v["door_fr"] != 1 || v["door_fl"] != 0 || v["window_rl"] != 1 || v["window_rr"] != 0 {
+		t.Fatal(v)
+	}
+	if _, ok := v["sunroof"]; ok {
+		t.Fatal("0 is not known")
+	}
+	if m := inMiles(live); m == nil || *m {
+		t.Fatal("this car is set to km")
+	}
+	live[20], live[5] = 1, 230
+	if m := inMiles(live); m == nil || !*m {
+		t.Fatal("miles")
+	}
+	if v = known(map[string][]byte{"live": live}); math.Abs(v["range"]-80.4672) > 1e-9 || v["tyre_fl"] != 230 {
+		t.Fatal(v)
+	}
+	if live[20] = 2; inMiles(live) != nil || len(known(map[string][]byte{"live": live, "more": {1}})) != 1 {
+		t.Fatal("no unit, or a short block")
 	}
 }

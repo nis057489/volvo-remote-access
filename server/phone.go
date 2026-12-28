@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -127,8 +128,9 @@ type carView struct {
 	Since  int64            `json:"since"` // parked since, or under way since
 	Moving bool             `json:"moving"`
 	Values map[string]value `json:"values"`
-	Dest   *dest            `json:"dest"` // waits for the car
-	Told   *told            `json:"told"` // what became of the one before
+	Miles  *bool            `json:"miles"` // what the car is set to, if it is known
+	Dest   *dest            `json:"dest"`  // waits for the car
+	Told   *told            `json:"told"`  // what became of the one before
 }
 
 type told struct {
@@ -208,15 +210,21 @@ func (s *server) fill(c *carView) error {
 		return err
 	}
 	c.Values = map[string]value{}
-	if len(fs) > 0 {
-		b, t, err := s.latest(c.ID)
-		if err != nil {
-			return err
+	b, t, err := s.latest(c.ID)
+	if err != nil {
+		return err
+	}
+	c.Miles = inMiles(b["live"])
+	for k, v := range known(b) {
+		block := "more"
+		if k == "range" || strings.HasPrefix(k, "tyre_") {
+			block = "live"
 		}
-		for _, f := range fs {
-			if v, ok := f.read(b[f.Block]); ok {
-				c.Values[f.Key] = value{v, t[f.Block]}
-			}
+		c.Values[k] = value{v, t[block]}
+	}
+	for _, f := range fs {
+		if v, ok := f.read(b[f.Block]); ok {
+			c.Values[f.Key] = value{v, t[f.Block]}
 		}
 	}
 	if c.Dest, err = s.waitingDest(c.ID); err != nil {
