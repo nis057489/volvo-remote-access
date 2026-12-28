@@ -1,0 +1,18 @@
+services:
+  volvo-remote-access:
+    image: ghcr.io/nis057489/volvo-remote-access:latest
+    build: ./server                # used by "docker compose build", or when there is no image
+    restart: unless-stopped
+    environment:
+      PASSWORD: ${PASSWORD:?set it in .env}
+      KEEP_DAYS: ${KEEP_DAYS:-365}
+    ports:
+      # Only on the router's address inside the home. Without one, Docker opens the port to the internet as well, past the firewall.
+      - "${LISTEN_IP:?set it in .env, such as 192.168.1.1}:8090:8090"
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  data:
